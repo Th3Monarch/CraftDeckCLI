@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify zero replace directives and exact Core pin
+        shell: bash
+        run: |
+          if grep -Eq '^[[:space:]]*replace([[:space:](]|$)' go.mod; then
+            echo "ERROR: replace directive found in go.mod" >&2
+            exit 1
+          fi
+          grep -Fq 'github.com/Th3Monarch/CraftDeck-V4/v4 v4.2.2-core.1' go.mod
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Run tests with race detector
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -v ./...
+
+      - name: Verify dependency boundary (no Wails/WebView/tray/Core internals)
+        shell: bash
+        run: |
+          deps="$(go list -deps ./...)"
+          for bad in "github.com/wailsapp/wails" "go-webview2" "/internal/tray" "/internal/updater" "/internal/backup" "/internal/downloader" "/internal/serverfiles" "github.com/godbus/dbus"; do
+            if echo "${deps}" | grep -q "${bad}"; then
+              echo "ERROR: forbidden dependency '${bad}' found" >&2
+              exit 1
+            fi
+          done
+          imps="$(go list -f '{{join .Imports "\n"}}' ./...)"
+          if echo "${imps}" | grep -q '^github.com/Th3Monarch/CraftDeck-V4/v4/internal/'; then
+            echo "ERROR: direct import of CraftDeck-V4 internal package found" >&2
+            exit 1
+          fi
+
+      - name: Build static binary (CGO_ENABLED=0) and smoke test
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          OUT="./craftdeck-static"
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then OUT="./craftdeck-static.exe"; fi
+          go build -o "${OUT}" ./cmd/craftdeck
+          "${OUT}" version --json
+          rm -f "${OUT}"
+
+  cross-build-cgo0:
+    name: Cross-build (CGO_ENABLED=0)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build all release targets with CGO_ENABLED=0
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          for target in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            [[ "${os}" == "windows" ]] && ext=".exe"
+            echo "Building ${os}/${arch}..."
+            GOOS="${os}" GOARCH="${arch}" go build -o "/tmp/craftdeck-${os}-${arch}${ext}" ./cmd/craftdeck
+          done
+          ls -lh /tmp/craftdeck-*

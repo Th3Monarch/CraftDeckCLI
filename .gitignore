@@ -1,0 +1,17 @@
+# Compiled binaries
+/craftdeck
+/craftdeck.exe
+/craftdeck-*
+/dist/
+/build/
+
+# Test & coverage outputs
+*.test
+*.out
+coverage.txt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

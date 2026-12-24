@@ -74,7 +74,9 @@ jobs:
           OUT="./craftdeck-static"
           if [[ "${RUNNER_OS}" == "Windows" ]]; then OUT="./craftdeck-static.exe"; fi
           go build -o "${OUT}" ./cmd/craftdeck
-          "${OUT}" version --json
+          ver_out="$("${OUT}" version --json)"
+          echo "${ver_out}"
+          echo "${ver_out}" | grep -Fq '"coreVersion": "4.2.2-core.1"'
           rm -f "${OUT}"
 
   cross-build-cgo0:

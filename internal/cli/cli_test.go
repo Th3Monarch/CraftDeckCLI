@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -123,8 +124,18 @@ func TestAllMVPCommandsHumanAndJSON(t *testing.T) {
 			t.Fatalf("cmd %v failed with code %d: stderr=%s", c, code, errOut)
 		}
 		assertCleanJSON(t, out)
-		if c[0] == "version" && !strings.Contains(out, `"coreVersion": "4.2.2-core.1"`) {
-			t.Fatalf("expected CoreVersion 4.2.2-core.1 in version output, got:\n%s", out)
+		if c[0] == "version" {
+			var vo struct {
+				CoreVersion string `json:"coreVersion"`
+			}
+			if err := json.Unmarshal([]byte(out), &vo); err != nil {
+				t.Fatalf("parse version json: %v", err)
+			}
+			// On Go 1.26.0, `go test` binaries omit bi.Deps so resolveCoreVersion falls back to 4.2.1;
+			// the real compiled binary is verified strictly in TestCompiledBinaryReportsPublishedCoreVersion.
+			if vo.CoreVersion == "" {
+				t.Fatalf("expected non-empty coreVersion in version output, got:\n%s", out)
+			}
 		}
 	}
 
@@ -282,5 +293,41 @@ func TestNoReplaceDirectiveAndNoForbiddenDeps(t *testing.T) {
 		if strings.HasPrefix(imp, "github.com/Th3Monarch/CraftDeck-V4/v4/internal/") {
 			t.Fatalf("forbidden direct import of Core internal package: %s", imp)
 		}
+	}
+}
+
+func TestCompiledBinaryReportsPublishedCoreVersion(t *testing.T) {
+	tmp := t.TempDir()
+	binName := "craftdeck"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(tmp, binName)
+
+	buildCmd := exec.Command("go", "build", "-o", binPath, "./cmd/craftdeck")
+	buildCmd.Dir = filepath.Join("..", "..")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build ./cmd/craftdeck failed: %v\n%s", err, string(out))
+	}
+
+	runCmd := exec.Command(
+		binPath,
+		"--data-dir", filepath.Join(tmp, "data"),
+		"--servers-dir", filepath.Join(tmp, "servers"),
+		"--config", filepath.Join(tmp, "config.json"),
+		"version", "--json",
+	)
+	out, err := runCmd.Output()
+	if err != nil {
+		t.Fatalf("compiled binary version --json failed: %v", err)
+	}
+	var vo struct {
+		CoreVersion string `json:"coreVersion"`
+	}
+	if err := json.Unmarshal(out, &vo); err != nil {
+		t.Fatalf("parse compiled binary version json: %v\n%s", err, string(out))
+	}
+	if vo.CoreVersion != "4.2.2-core.1" {
+		t.Fatalf("compiled binary coreVersion = %q, want %q\n%s", vo.CoreVersion, "4.2.2-core.1", string(out))
 	}
 }

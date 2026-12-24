@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -146,11 +147,21 @@ func TestCLIOwnerAppNeverModifiesDesktopLease(t *testing.T) {
 	if err := os.MkdirAll(srvDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	leasePath := filepath.Join(leaseDir, "desktop-srv-deadbeef.lease.json")
+	canonSrvDir := srvDir
+	if abs, err := filepath.Abs(canonSrvDir); err == nil {
+		canonSrvDir = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(canonSrvDir); err == nil {
+		canonSrvDir = resolved
+	}
+	canonSrvDir = filepath.Clean(canonSrvDir)
+
+	idSum := sha256.Sum256([]byte("desktop-srv"))
+	leasePath := filepath.Join(leaseDir, fmt.Sprintf("desktop-srv-%s.lease.json", hex.EncodeToString(idSum[:])[:8]))
 	leaseBytes, err := json.MarshalIndent(map[string]any{
 		"schemaVersion":    1,
 		"serverId":         "desktop-srv",
-		"canonicalDir":     srvDir,
+		"canonicalDir":     canonSrvDir,
 		"ownerApp":         "desktop",
 		"ownerPid":         os.Getpid(),
 		"javaPid":          os.Getpid(),

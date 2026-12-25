@@ -5,7 +5,7 @@ package buildinfo
 
 // Version, Commit, and BuildDate are overridden via -ldflags in release builds.
 var (
-	Version   = "0.1.0-dev"
+	Version   = "0.1.0"
 	Commit    = "unknown"
 	BuildDate = "unknown"
 )

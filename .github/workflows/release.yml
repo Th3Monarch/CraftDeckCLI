@@ -1,0 +1,212 @@
+name: Release CraftDeckCLI
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build (without leading v, e.g. 0.1.0)'
+        required: false
+        default: '0.1.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-native:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="${{ inputs.version || '0.1.0' }}"
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "build_date=${BUILD_DATE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify zero replace directives and exact Core pin
+        shell: bash
+        run: |
+          if grep -Eq '^[[:space:]]*replace([[:space:](]|$)' go.mod; then
+            echo "ERROR: replace directive found in go.mod" >&2
+            exit 1
+          fi
+          grep -Fq 'github.com/Th3Monarch/CraftDeck-V4/v4 v4.2.2-core.1' go.mod
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Run tests with race detector
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -v ./...
+
+      - name: Build and verify native binary (CGO_ENABLED=0)
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          OUT="./craftdeck-release"
+          [[ "${RUNNER_OS}" == "Windows" ]] && OUT="./craftdeck-release.exe"
+          LDFLAGS="-s -w -X github.com/Th3Monarch/CraftDeckCLI/internal/buildinfo.Version=${{ steps.meta.outputs.version }} -X github.com/Th3Monarch/CraftDeckCLI/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} -X github.com/Th3Monarch/CraftDeckCLI/internal/buildinfo.BuildDate=${{ steps.meta.outputs.build_date }}"
+          go build -trimpath -ldflags "${LDFLAGS}" -o "${OUT}" ./cmd/craftdeck
+          "${OUT}" version
+          ver_out="$("${OUT}" version --json)"
+          echo "${ver_out}"
+          echo "${ver_out}" | grep -Fq '"cliVersion": "${{ steps.meta.outputs.version }}"'
+          echo "${ver_out}" | grep -Fq '"coreVersion": "4.2.2-core.1"'
+          rm -f "${OUT}"
+
+  package:
+    name: Package release archives
+    needs: [verify-native]
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      use_release_notes: ${{ steps.meta.outputs.use_release_notes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve version and notes mode
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="${{ inputs.version || '0.1.0' }}"
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          USE_NOTES="false"
+          if [[ -f RELEASE_NOTES.md ]] && grep -Fq "v${VER}" RELEASE_NOTES.md; then
+            USE_NOTES="true"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "build_date=${BUILD_DATE}" >> "${GITHUB_OUTPUT}"
+          echo "use_release_notes=${USE_NOTES}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cross-build and package all 5 targets (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          VER="${{ steps.meta.outputs.version }}"
+          OUT_DIR="${PWD}/dist-release"
+          mkdir -p "${OUT_DIR}"
+          LDFLAGS="-s -w -X github.com/Th3Monarch/CraftDeckCLI/internal/buildinfo.Version=${VER} -X github.com/Th3Monarch/CraftDeckCLI/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} -X github.com/Th3Monarch/CraftDeckCLI/internal/buildinfo.BuildDate=${{ steps.meta.outputs.build_date }}"
+
+          for target in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            stage="$(mktemp -d)"
+            bin_name="craftdeck"
+            [[ "${os}" == "windows" ]] && bin_name="craftdeck.exe"
+            echo "==> Building ${os}/${arch}..."
+            GOOS="${os}" GOARCH="${arch}" go build -trimpath -ldflags "${LDFLAGS}" -o "${stage}/${bin_name}" ./cmd/craftdeck
+            cp README.md LICENSE "${stage}/"
+            if [[ "${os}" == "windows" ]]; then
+              (cd "${stage}" && zip -q "${OUT_DIR}/craftdeck-v${VER}-${os}-${arch}.zip" "${bin_name}" README.md LICENSE)
+            else
+              chmod 0755 "${stage}/${bin_name}"
+              arch_path="${OUT_DIR}/craftdeck-v${VER}-${os}-${arch}.tar.gz"
+              tar -C "${stage}" -czf "${arch_path}" "${bin_name}" README.md LICENSE
+              listing="$(tar -tzvf "${arch_path}")"
+              echo "${listing}"
+              echo "${listing}" | grep -Eq '^-rwxr-xr-x .* craftdeck$'
+            fi
+            rm -rf "${stage}"
+          done
+
+          (
+            cd "${OUT_DIR}"
+            sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: craftdeck-cli-v${{ steps.meta.outputs.version }}-artifacts
+          path: dist-release/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [package]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download packaged artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: craftdeck-cli-v${{ needs.package.outputs.version }}-artifacts
+          path: release-assets
+
+      - name: Verify downloaded release checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          ls -la
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Publish release (with RELEASE_NOTES.md)
+        if: needs.package.outputs.use_release_notes == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: CraftDeckCLI ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: false
+          files: release-assets/*
+
+      - name: Publish release (auto-generated notes)
+        if: needs.package.outputs.use_release_notes != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: CraftDeckCLI ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: release-assets/*

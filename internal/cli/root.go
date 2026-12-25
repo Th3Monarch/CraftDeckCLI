@@ -73,6 +73,9 @@ func NewRootCommand(streams IO, envOut **clirt.Env) *cobra.Command {
 		},
 	}
 
+	// Keep shell completion reserved for a future release (not part of the v0.1.0 MVP).
+	root.CompletionOptions.DisableDefaultCmd = true
+
 	// Ensure Cobra argument/flag validation errors map to exit code 2.
 	root.SetOut(streams.Out)
 	root.SetErr(streams.ErrOut)

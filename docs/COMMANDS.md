@@ -37,8 +37,6 @@
 - `craftdeck config reset` — restore entire CLI `config.json` to defaults (also works when corrupt).
 - `craftdeck help [command...]` — contextual help.
 
-> **Built-in shell completion:** Cobra also provides `craftdeck completion <bash|zsh|fish|powershell>` out of the box to generate shell autocompletion scripts.
-
 ## Intentionally Not Yet Included
 
-Server mutation/lifecycle commands (`create`, `import`, `start`, `stop`, `restart`, `delete`, `exec`), external `server logs`, `java install`, and `backup *` await the public Core write/IPC API.
+Server mutation/lifecycle commands (`create`, `import`, `start`, `stop`, `restart`, `delete`, `exec`), external `server logs`, `java install`, `backup *`, and shell autocompletion (`completion`, disabled in `v0.1.0`) are planned for future releases.

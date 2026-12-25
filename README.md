@@ -55,8 +55,9 @@ craftdeck server status
 craftdeck java list
 craftdeck java check --mc 1.21.4
 craftdeck diagnostics analyze <id|name>
-craftdeck completion <bash|zsh|fish|powershell>
 ```
+
+> Shell autocompletion (`completion`) is planned for a future release.
 
 Automation (clean JSON on `stdout`, structured errors on `stderr`, zero ANSI):
 

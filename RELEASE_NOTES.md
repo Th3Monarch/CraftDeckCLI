@@ -4,13 +4,13 @@
 
 First official release of **CraftDeckCLI**, a standalone, headless Go CLI powered by CraftDeck Core (`github.com/Th3Monarch/CraftDeck-V4/v4 v4.2.2-core.1`).
 
-### Included commands (15 MVP + `help` + Cobra `completion`)
+### Included commands (15 MVP + `help`)
 - **Version & system:** `version`, `system info`, `system paths`
 - **Servers (read-only):** `server list [--all]`, `server inspect <id|name>`, `server status [id|name]`
 - **Java:** `java list`, `java check --mc <version> [--java <path>]`
 - **Diagnostics:** `diagnostics analyze <id|name>`
 - **CLI-only config:** `config path`, `config show`, `config get <key>`, `config set <key> <value>`, `config unset <key>`, `config reset`
-- **Shell helpers:** `help [command...]`, `completion <bash|zsh|fish|powershell>`
+- **Shell help:** `help [command...]`
 
 ### Guarantees
 - **Strictly read-only toward CraftDeck Desktop:** never mutates `instances.json`, `settings.json`, or active Desktop `ServerLease` files (`OwnerApp: "cli"`).
@@ -34,4 +34,5 @@ Verify integrity before running:
 
 ### Limitations (planned for future releases)
 - Server lifecycle/write commands (`create`, `import`, `start`, `stop`, `restart`, `delete`, `exec`), external `server logs`, `java install`, and `backup *` await the public Core write API (`CraftDeck-V4`).
+- Shell autocompletion (`completion`) is disabled in `v0.1.0` and planned for a future release.
 - Package-manager channels (Winget/Scoop/Homebrew/`.deb`) and `update check` are planned for a later phase.

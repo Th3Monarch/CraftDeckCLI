@@ -162,6 +162,9 @@ func TestAllMVPCommandsHumanAndJSON(t *testing.T) {
 		if strings.Contains(out, "\x1b[") {
 			t.Fatalf("ANSI leaked with --no-color on %v: %q", c, out)
 		}
+		if c[0] == "help" && strings.Contains(strings.ToLower(out), "completion") {
+			t.Fatalf("help output must not advertise disabled completion command:\n%s", out)
+		}
 	}
 
 	// Verify read-only guarantee against Desktop settings.json and instances.json.
@@ -196,6 +199,7 @@ func TestExitCodesAndExcludedCommands(t *testing.T) {
 		{"data-dir points to file", []string{"--config", cfgPath, "--data-dir", fileAsDir, "system", "info"}, exitcode.Usage, "file"},
 		{"excluded server logs", append(append([]string{}, base...), "server", "logs", "srv-1"), exitcode.Usage, "unknown command"},
 		{"excluded server start", append(append([]string{}, base...), "server", "start", "srv-1"), exitcode.Usage, "unknown command"},
+		{"excluded completion", []string{"--config", cfgPath, "completion"}, exitcode.Usage, "unknown command"},
 	}
 
 	for _, tc := range cases {

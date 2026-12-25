@@ -77,6 +77,10 @@ jobs:
           ver_out="$("${OUT}" version --json)"
           echo "${ver_out}"
           echo "${ver_out}" | grep -Fq '"coreVersion": "4.2.2-core.1"'
+          if "${OUT}" completion >/dev/null 2>&1; then
+            echo "ERROR: completion command must be disabled in v0.1.0 MVP" >&2
+            exit 1
+          fi
           rm -f "${OUT}"
 
   cross-build-cgo0:
@@ -93,17 +97,37 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build all release targets with CGO_ENABLED=0
+      - name: Build, package, and verify all release targets (CGO_ENABLED=0)
         env:
           CGO_ENABLED: '0'
         run: |
           set -euo pipefail
+          OUT_DIR="$(mktemp -d)"
+          trap 'rm -rf "${OUT_DIR}"' EXIT
           for target in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os="${target%/*}"
             arch="${target#*/}"
-            ext=""
-            [[ "${os}" == "windows" ]] && ext=".exe"
+            stage="$(mktemp -d)"
+            bin_name="craftdeck"
+            [[ "${os}" == "windows" ]] && bin_name="craftdeck.exe"
             echo "Building ${os}/${arch}..."
-            GOOS="${os}" GOARCH="${arch}" go build -o "/tmp/craftdeck-${os}-${arch}${ext}" ./cmd/craftdeck
+            GOOS="${os}" GOARCH="${arch}" go build -trimpath -o "${stage}/${bin_name}" ./cmd/craftdeck
+            cp README.md LICENSE "${stage}/"
+            if [[ "${os}" == "windows" ]]; then
+              (cd "${stage}" && zip -q "${OUT_DIR}/craftdeck-${os}-${arch}.zip" "${bin_name}" README.md LICENSE)
+            else
+              chmod 0755 "${stage}/${bin_name}"
+              arch_path="${OUT_DIR}/craftdeck-${os}-${arch}.tar.gz"
+              tar -C "${stage}" -czf "${arch_path}" "${bin_name}" README.md LICENSE
+              listing="$(tar -tzvf "${arch_path}")"
+              echo "${listing}"
+              echo "${listing}" | grep -Eq '^-rwxr-xr-x .* craftdeck$'
+            fi
+            rm -rf "${stage}"
           done
-          ls -lh /tmp/craftdeck-*
+          (
+            cd "${OUT_DIR}"
+            sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
